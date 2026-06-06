@@ -35,8 +35,8 @@ export class Spine38Player {
       antialias: true,
       depth: true,
       stencil: true,
-      preserveDrawingBuffer: false,
-      premultipliedAlpha: false,
+      preserveDrawingBuffer: true,
+      premultipliedAlpha: true,
     };
 
     const gl = (this.canvas.getContext("webgl", contextOptions) ||
@@ -60,6 +60,13 @@ export class Spine38Player {
 
     this.gl = gl;
     this.gl.pixelStorei(this.gl.UNPACK_ALIGNMENT, 1);
+    if (typeof (gl as any).UNPACK_COLORSPACE_CONVERSION_WEBGL !== "undefined") {
+      (gl as any).pixelStorei(
+        (gl as any).UNPACK_COLORSPACE_CONVERSION_WEBGL,
+        (gl as any).NONE,
+      );
+      console.log("[Spine38] UNPACK_COLORSPACE_CONVERSION_WEBGL = NONE");
+    }
 
     this.assetManager = new spine.webgl.AssetManager(this.gl);
     this.mvp = new spine.webgl.Matrix4();
@@ -72,6 +79,17 @@ export class Spine38Player {
       this.updateCamera();
       if (this.onCameraChange) this.onCameraChange();
     });
+
+    canvas.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "d" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this.captureBoth();
+        console.log(
+          "[Diagnostic] Press 'd' to capture readPixels + toDataURL PNGs",
+        );
+      }
+    });
+    if (canvas.tabIndex < 0) canvas.tabIndex = 0;
+    canvas.style.outline = "none";
   }
 
   async load(asset: any, settings?: CharacterSessionState) {
@@ -639,6 +657,67 @@ export class Spine38Player {
 
     this.requestId = requestAnimationFrame(this.render);
   };
+
+  private downloadBlob(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  public captureReadPixels(filename?: string) {
+    const gl = this.gl;
+    if (!gl) return;
+
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+
+    const pixels = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+    const flipped = new Uint8Array(w * h * 4);
+    for (let row = 0; row < h; row++) {
+      const srcRow = (h - 1 - row) * w * 4;
+      const dstRow = row * w * 4;
+      for (let col = 0; col < w * 4; col++) {
+        flipped[dstRow + col] = pixels[srcRow + col];
+      }
+    }
+
+    const offscreen = document.createElement("canvas");
+    offscreen.width = w;
+    offscreen.height = h;
+    const ctx = offscreen.getContext("2d")!;
+    const imgData = ctx.createImageData(w, h);
+    imgData.data.set(flipped);
+    ctx.putImageData(imgData, 0, 0);
+
+    offscreen.toBlob((blob) => {
+      if (blob) this.downloadBlob(blob, filename || "webgl_readpixels.png");
+    });
+    console.log("[Diagnostic] readPixels capture triggered:", { w, h });
+  }
+
+  public captureCanvas(filename?: string) {
+    this.canvas.toBlob((blob) => {
+      if (blob) this.downloadBlob(blob, filename || "webgl_todataurl.png");
+    });
+    console.log("[Diagnostic] toDataURL capture triggered:", {
+      w: this.canvas.width,
+      h: this.canvas.height,
+    });
+  }
+
+  public captureBoth(tag?: string) {
+    const ts = tag || new Date().toISOString().replace(/[:.]/g, "-");
+    this.captureReadPixels(`readpixels_${ts}.png`);
+    this.captureCanvas(`todataurl_${ts}.png`);
+  }
+
   public centerSkeleton() {
     if (!this.skeleton) return;
 
